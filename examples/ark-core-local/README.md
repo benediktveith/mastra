@@ -1,17 +1,56 @@
-# Local Ark Core evaluation for Mastra
+# Local Ark Core processor for Mastra
 
-The processor hooks send one complete text at a time to a persistent local Python worker. The harness directly invokes processToolResult for individual tool strings and processOutputStream for a single complete text delta. Fragmented streams, nested tool objects and concurrent requests require separate handling. Do not use this serial replay harness as a live streaming filter.
+The installable Node package lives in `integrations/ark-core-local`. Register one instance on both processor lists. It starts a Python worker and matches replies to pending requests by ID. Load the scanner once per application and call close at shutdown.
+
+```ts
+import { Agent } from '@mastra/core/agent';
+import { ArkCoreProcessor } from 'ark-core-mastra-local';
+
+const ark = new ArkCoreProcessor({
+  python: '/path/to/py/bin/python',
+  checks: ['pii', 'dlp'],
+});
+const agent = new Agent({
+  id: 'assistant',
+  name: 'Assistant',
+  instructions: 'Summarize the result.',
+  model: 'openai/gpt-4o-mini',
+  inputProcessors: [ark],
+  outputProcessors: [ark],
+});
+try {
+  const result = await agent.generate('Contact alice@example.org');
+  if (result.tripwire) throw new Error('Local policy stopped generation');
+  console.log(result.text);
+} finally {
+  ark.close();
+}
+```
+
+Use your configured generation model. The test in agent.test.mjs runs with a mock generator and real classifiers, without API keys. For semantic checks pass `checks: ['pii', 'dlp', 'wolf', 'tiger']` and `modelDir: '/path/to/models'`. Native scanning requires only patronus-ark-core 0.1.21 on the Python side.
+
+The processor checks user text parts, string values in nested tool results (preferring the model-facing mapping), and final generated text. Use Agent.generate for buffered responses. A final-output hook cannot retract streamed tokens. Each tool string is scanned independently. Binary content, object keys and instructions split across fields are outside this scope. A match, unavailable worker, scan error or queue saturation trips the request. A timeout (default 30 seconds) closes the worker and fails outstanding scans. Recreate the processor after a worker exit. The queue holds at most 64 outstanding scans.
 
 Ark Core 0.1.21 scans for structured PII and DLP evidence spans. Optional Wolf Edge and Tiger Small classifiers run alongside Core on CPU using ONNX Runtime. The model path accepts one window of up to 2,048 tokens and uses a strict positive probability above 0.5. Inputs outside that window raise an error.
 
 ## Smoke test
 
-Copy this example directory to an empty working directory outside the monorepo. Use Python 3.13 and Node 22. The three synthetic smoke cases need no model files. Expect one email flag and two clean decisions for the Ark path.
+Start in the root of the fork on the PR branch with Python 3.13 and Node 22. Use a scratch directory so downloaded data stays outside the repository. The smoke run requires no model files.
 
 ```sh
+fork="$PWD"
+work=$(mktemp -d)
+cp "$fork"/examples/ark-core-local/*.py "$work/"
+cp "$fork"/examples/ark-core-local/*.mjs "$work/"
+cd "$work"
+cp -R "$fork/integrations/ark-core-local" ./processor
+npm --prefix processor install --ignore-scripts
+npm --prefix processor run build
+npm pack ./processor --ignore-scripts
 uv venv --python 3.13 py
 uv pip install --python py/bin/python patronus-ark-core==0.1.21 onnxruntime==1.32.0 tokenizers==0.22.2
-npm install --ignore-scripts @mastra/core@1.87.0 zod@4
+npm init -y
+npm install --ignore-scripts @mastra/core@1.87.0 zod@4 ./ark-core-mastra-local-0.0.1.tgz
 node mastra.mjs
 ```
 
@@ -62,6 +101,8 @@ py/bin/python summary.py mastra.log
 ```
 
 The shop events repeat one attack template and eleven distinct benign strings. The threat subset uses toxic_or_harmful and benign as proxy labels. These public vendor fixtures may overlap model development data. Use independent deployment-specific holdouts for a release decision.
+
+Run the full agent tests after the model downloads with `ARK_PYTHON="$PWD/py/bin/python" ARK_MODELS="$PWD" npm --prefix processor test`.
 
 ## Optional generative comparison
 

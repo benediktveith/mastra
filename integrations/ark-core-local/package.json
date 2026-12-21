@@ -1,0 +1,21 @@
+{
+  "name": "ark-core-mastra-local",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "worker.py", "scanner.py"],
+  "scripts": {
+    "build": "tsc --types node --target es2022 --module nodenext --strict --skipLibCheck --declaration --outDir dist index.ts",
+    "test": "npm run build && node --test agent.test.mjs"
+  },
+  "peerDependencies": {"@mastra/core": "^1.87.0"},
+  "devDependencies": {
+    "@mastra/core": "1.87.0",
+    "@types/node": "^22",
+    "ai": "7.0.188",
+    "typescript": "^5.9.3",
+    "zod": "^4"
+  }
+}
